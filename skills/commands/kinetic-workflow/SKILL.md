@@ -23,7 +23,7 @@ Ask the user (if not clear from the description):
 
 1. **Event-triggered** — fires on form submission events
    - Needs: kapp slug, form slug (or kapp-level for all forms), event type
-   - Events: `Submission Created`, `Submission Updated`, `Submission Closed`
+   - Events: `Submission Created`, `Submission Submitted`, `Submission Updated`, `Submission Saved`, `Submission Closed`, `Submission Deleted` (form-level scope is Submission events only — see the Workflow Creation skill for the full cross-scope table)
    - Create via: `POST /app/api/v1/kapps/{kapp}/forms/{form}/workflows` (form-level) or `POST /app/api/v1/kapps/{kapp}/workflows` (kapp-level)
 
 2. **WebAPI** — HTTP endpoint backed by a workflow tree
