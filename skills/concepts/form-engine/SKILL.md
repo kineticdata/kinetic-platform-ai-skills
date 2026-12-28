@@ -566,7 +566,16 @@ So when a field needs several rules, combine them into a single constraint with 
 
 Guard with `!values('Field') ||` so an empty value passes — a constraint that fails on blank input makes the field required in all but name.
 
-Multiple constraints in the array do work at runtime and give one message per rule, which is better UX. Use that form only for a field that will never be opened in the builder, and say so in a comment.
+**Do not ship more than one constraint on a field, even when the requirement explicitly asks for a distinct message per rule.** The builder does not merely fail to display the others — it **deletes** them the next time anyone selects that field and saves, with no warning, no error, and no diff. The form keeps validating against whichever constraint survived, so the loss is silent at runtime too. "A field that will never be opened in the builder" is not a promise you can make on another person's behalf; do not use it as a reason to ship the array.
+
+Per-rule messages require multiple constraints, because `message` is a static string. The platform therefore forces a choice, and **no option gives you both**:
+
+| | Per-rule messages | Survives the builder |
+|---|---|---|
+| One combined constraint | No — one message covering every rule | Yes |
+| Multiple constraints | Yes | **No — silently truncated on the next save** |
+
+Default to the combined constraint, with a message that names every rule ("Asset Name must be at least 8 characters, include a number, and contain no spaces."). If the requester asks for per-rule messages, do not silently pick the fragile option: tell them that the builder will delete all but the first constraint the next time anyone opens that field, and let them make the call. If they choose it anyway, record the decision in the form `description` — JSON has no comments — and say so in your summary.
 
 **Important:** The `pattern` property must be an object `{regex, message}` or `null`. Passing a plain string is rejected with "Pre-defined patterns are not supported yet." See the Pattern Validation section above for the correct format.
 
