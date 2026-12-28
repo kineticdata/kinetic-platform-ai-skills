@@ -1,6 +1,6 @@
 ---
 name: form-engine
-description: "Use when creating or modifying a Kinetic form definition via the API — building the form JSON (pages/sections/fields/buttons/content), choosing field render types (text, dropdown, radio, checkbox, date, attachment), supplying every required property per field type, or fixing a 400 Invalid Form / unsupported 'events' property / missing renderAttributes rejection on PUT."
+description: "Use when creating or modifying a Kinetic form definition via the API — building the form JSON (pages/sections/fields/buttons/content), choosing field render types (text, dropdown, radio, checkbox, date, attachment), supplying every required property per field type, or fixing a 400 Invalid Form / unsupported 'events' property / missing renderAttributes rejection on PUT. Also covers field validation — constraints and the pattern property — and a form builder that throws \"e.value.get is not a function\" when a field is selected."
 ---
 
 # Form Engine
@@ -230,6 +230,8 @@ When **updating** a submission with new files while keeping existing ones, pass 
 
 Every field in a form API payload requires ALL properties for its type. Missing any property causes `400 Invalid Form`. Copy-paste the template for your field type and fill in the values.
 
+> **The `pattern` trap.** Every template below carries `"pattern": null`, which is correct — but the key must be **present**. Omitting it returns `400 The 'pattern' property of the '<field>' field must be present`, and **some MCP/tool layers strip JSON nulls from request bodies**, silently turning a correct `null` into that omitted case. Do **not** work around the 400 by sending `""` — an empty string is accepted and persisted, and permanently breaks the form builder for that field. Send `{"regex": ".*", "message": "Any value is allowed."}` instead. See [Pattern Validation](#pattern-validation).
+
 #### `text` — 19 properties
 
 ```json
@@ -429,7 +431,20 @@ The `pattern` property is an **object** (not a string) with `regex` and `message
 
 Set to `null` for no pattern validation. **Do NOT pass a plain string** — the API rejects strings with "Pre-defined patterns are not supported yet."
 
-**Pattern may not work via the REST API at all.** The same "Pre-defined patterns are not supported yet" rejection has also been observed even when sending the correct `{regex, message}` object — the `pattern` property may only take effect when set through the form builder UI. When building forms via API, the reliable approach is to set `pattern: null` and enforce format validation with `constraints` (see Field Constraints below) instead.
+**Pattern works through the REST API when sent as an object.** Creating and updating a form with `{regex, message}` both succeed and the server enforces the pattern — confirmed on 6.1.8 (December 2026) and on 7.0.0-rc9. An earlier version of this skill reported a rejection even with the correct object; if you see that, use a constraint instead. Anchor the regex with `^` and `$`, or a value passes when any part of it matches.
+
+**Never send `pattern: ""`.** The empty string is accepted and persisted, but the form builder deep-converts the definition with Immutable's `fromJS()` and then calls `value.get('regex')` on it. A string has no `.get`, so selecting that field in the builder throws `TypeError: e.value.get is not a function` and the **entire field editor** fails to render — not just the Validation panel. The field becomes uneditable by hand; only the API can repair it.
+
+The three ways of expressing "no pattern" are not interchangeable:
+
+| Sent | Result |
+|------|--------|
+| key omitted | `400` — "The 'pattern' property of the '<field>' field must be present" |
+| `null` | Correct. **But some MCP/tool layers strip nulls from request bodies**, which silently turns this into the omitted case above |
+| `""` | Accepted and persisted — breaks the form builder as described |
+| `{regex, message}` | Correct |
+
+If a tool layer strips nulls and you cannot send `pattern: null`, fall back to a permissive object — `{"regex": ".*", "message": "Any value is allowed."}` — which always matches and leaves the field editable. Prefer a real `null` whenever the transport allows it.
 
 ### Default Values from Integrations
 
@@ -533,15 +548,34 @@ Constraints are **JavaScript expressions** that validate field values at submiss
 | `content` | Yes | JavaScript expression that must evaluate to `true` (boolean). Non-boolean results cause runtime errors. |
 | `message` | Yes | Error message shown when constraint evaluates to `false` |
 
-**Multiple constraints** are supported — all must pass:
+**Use one constraint per field.** The platform stores and enforces every constraint in the array — a field with three constraints returns three separate violation messages on submit — but the **form builder renders only the first one**. Saving that field from the builder writes back only the constraint it rendered, silently discarding the rest, and setting its Custom Constraint to Disabled deletes all of them. Temporary, pending an RFE.
+
+So when a field needs several rules, combine them into a single constraint with one message:
+
 ```json
 {
   "constraints": [
-    {"type": "custom", "content": "values('Age') >= 0", "message": "Age cannot be negative"},
-    {"type": "custom", "content": "values('Age') <= 150", "message": "Age seems unreasonable"}
+    {
+      "type": "custom",
+      "content": "!values('Age') || (values('Age') >= 0 && values('Age') <= 150)",
+      "message": "Age must be between 0 and 150."
+    }
   ]
 }
 ```
+
+Guard with `!values('Field') ||` so an empty value passes — a constraint that fails on blank input makes the field required in all but name.
+
+**Do not ship more than one constraint on a field, even when the requirement explicitly asks for a distinct message per rule.** The builder does not merely fail to display the others — it **deletes** them the next time anyone selects that field and saves, with no warning, no error, and no diff. The form keeps validating against whichever constraint survived, so the loss is silent at runtime too. "A field that will never be opened in the builder" is not a promise you can make on another person's behalf; do not use it as a reason to ship the array.
+
+Per-rule messages require multiple constraints, because `message` is a static string. The platform therefore forces a choice, and **no option gives you both**:
+
+| | Per-rule messages | Survives the builder |
+|---|---|---|
+| One combined constraint | No — one message covering every rule | Yes |
+| Multiple constraints | Yes | **No — silently truncated on the next save** |
+
+Default to the combined constraint, with a message that names every rule ("Asset Name must be at least 8 characters, include a number, and contain no spaces."). If the requester asks for per-rule messages, do not silently pick the fragile option: tell them that the builder will delete all but the first constraint the next time anyone opens that field, and let them make the call. If they choose it anyway, record the decision in the form `description` — JSON has no comments — and say so in your summary.
 
 **Important:** The `pattern` property must be an object `{regex, message}` or `null`. Passing a plain string is rejected with "Pre-defined patterns are not supported yet." See the Pattern Validation section above for the correct format.
 
@@ -579,6 +613,7 @@ For choices (static and integration-driven), button, and content element shapes,
 
 - **API requires ALL field properties in POST/PUT, `events: []` included** — see the Complete Field Property Reference and per-type templates above; missing any property (including the empty `events` array on forms, pages, sections, and fields) causes 400 "Invalid Form."
 - **`rows` belongs only on `text` fields** — required there, forbidden on every other type; both directions 400. See the Type-Specific Property Summary table above (authoritative).
+- **`pattern` must be present, and must be `null` or an object — never `""`.** Omitting the key 400s with "The 'pattern' property of the '<field>' field must be present". Sending an empty string is accepted and persisted, but the builder then throws `TypeError: e.value.get is not a function` the moment that field is selected, taking out the **entire field editor** and leaving the field repairable only via the API. If your transport strips JSON nulls (several MCP layers do), send the permissive object `{"regex": ".*", "message": "Any value is allowed."}` rather than an empty string. See Pattern Validation above.
 - **Field names: only letters, numbers, hyphens, and spaces.** Other characters — slashes (`/`), underscores (`_`), dots (`.`), or punctuation — are rejected with 400 `Invalid Form. The "<name>" field is invalid: Name may only contain letters, numbers, hyphens, and spaces`. Hit on attempts like `Make/Model` or `Asset_Tag`. Choose names accordingly; if you need to convey a slash, use a space (`Make Model`) or hyphen.
 - **Page `type` is round-trip-asymmetric.** GET responses return page entries with `"type": "page"`. But PUTting a freshly-POSTed form skeleton with `"type": "page"` returns `"Type must be confirmation or submittable"` — and PUTting `"submittable"` works only on a fresh skeleton, not after edits. The reliable workaround: **fetch a working form's full page structure and use it as your PUT template, replacing only the `elements` array**. Don't construct page JSON from scratch.
 - **`K('field[X]').value(newValue)` triggers Change events** — can create infinite loops if the Change event sets the same field. Guard with `runIf` conditions.
