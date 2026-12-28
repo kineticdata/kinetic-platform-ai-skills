@@ -135,7 +135,9 @@ These skills are the shared knowledge base for **any AI assistant or developer**
 | Loop workflow fails | Workflow XML (loop connector pattern — head must connect to body AND tail) |
 | Integration 401 Unauthorized | Integrations (connection auth — never modify via API) |
 | `java.util.LinkedHashMap cannot be cast` | Form Engine (event action is a string, not object) |
-| "Pre-defined patterns are not supported yet" | Form Engine (pattern property — use constraints instead) |
+| "Pre-defined patterns are not supported yet" | Form Engine (pattern property — send an object `{regex, message}`, not a string) |
+| `TypeError: e.value.get is not a function` in the form builder | Form Engine (a field has `pattern: ""` — must be an object or `null`) |
+| "The 'pattern' property ... must be present" | Form Engine (the key cannot be omitted; null may be stripped by the tool layer) |
 
 ## Test Fixtures
 
